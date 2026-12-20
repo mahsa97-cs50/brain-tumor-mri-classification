@@ -1,0 +1,35 @@
+EVALUATION RESULTS - EXPERIMENT 2: EfficientNetB3 (Improved Model)
+=====================================================================
+Dataset      : Brain Tumor MRI Dataset (Masoud Nickparvar, Kaggle)
+Split        : 4,760 train / 840 validation / 1,600 test (400 per class)
+Input size   : 300 x 300 | Batch size: 16 | Label smoothing: 0.03
+Stage 1      : frozen backbone, Adam lr=3e-4; early stopping at epoch 27, best epoch 19
+Stage 2      : last 60 layers unfrozen (BatchNorm frozen), Adam lr=1e-5;
+               early stopping at epoch 15, best epoch 7
+Model used for testing: best checkpoint (lowest val_loss = 0.2550) loaded from file
+Best validation accuracy observed: 0.9643
+
+Test Loss: 0.3913
+Test Accuracy: 0.9244
+Test Accuracy: 92.44%
+
+========== CLASSIFICATION REPORT ==========
+              precision    recall  f1-score   support
+
+      glioma     0.9666    0.7950    0.8724       400
+  meningioma     0.8723    0.9050    0.8883       400
+     notumor     0.9302    1.0000    0.9639       400
+   pituitary     0.9366    0.9975    0.9661       400
+
+    accuracy                         0.9244      1600
+   macro avg     0.9264    0.9244    0.9227      1600
+weighted avg     0.9264    0.9244    0.9227      1600
+
+Macro ROC-AUC: 0.9852
+
+Confusion Matrix (rows = actual, columns = predicted)
+              glioma  meningioma  notumor  pituitary
+glioma           318          52       24          6
+meningioma        11         362        6         21
+notumor            0           0      400          0
+pituitary          0           1        0        399
