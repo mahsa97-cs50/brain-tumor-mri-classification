@@ -201,6 +201,9 @@ The improved experiment achieved higher performance across all reported evaluati
 
 ![Experiment 1 Accuracy Curve](images/exp1_B0_accuracy_curve.png)
 
+> **Note:** A sharp drop in training accuracy and a rise in loss are visible at epoch 25, coinciding with the start of fine-tuning. In this experiment, the weights restored after fine-tuning corresponded to the first fine-tuning epoch rather than the best Stage 1 checkpoint, which may have contributed to the lower test performance.
+
+
 *Loss Curve*
 
 ![Experiment 1 Loss Curve](images/exp1_B0_loss_curve.png)
