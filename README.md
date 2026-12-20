@@ -276,9 +276,17 @@ brain-tumor-mri-classification/
 │   ├── exp2_B3_accuracy_curve.png
 │   └── exp2_B3_loss_curve.png
 │
-└── notebooks/
-    ├── Experiment_1_EfficientNetB0.ipynb
-    └── Experiment_2_EfficientNetB3.ipynb
+├── notebooks/
+│   ├── Experiment_1_EfficientNetB0.ipynb
+│   └── Experiment_2_EfficientNetB3.ipynb
+│
+├── Experiment_1_EfficientNetB0/
+│   ├── main_code.txt
+│   └── evaluation.txt
+│
+└── Experiment_2_EfficientNetB3/
+    ├── main_code.txt
+    └── evaluation.txt
 ```
 
 ## Technologies Used
