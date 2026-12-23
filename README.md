@@ -102,7 +102,7 @@ The implemented augmentation techniques included:
 
 ### 2. Transfer Learning
 
-Both experiments used EfficientNet architectures initialized with ImageNet-pretrained weights.
+All three experiments used EfficientNet architectures initialized with ImageNet-pretrained weights.
 
 The original classification layers were replaced with custom classification heads designed for four-class prediction.
 
@@ -110,7 +110,7 @@ The original classification layers were replaced with custom classification head
 
 After the initial training stage, selected layers of the pretrained backbone were unfrozen to allow further adaptation to MRI image features.
 
-Batch normalization layers were kept frozen during fine-tuning in Experiment 2 to support more stable training.
+Batch normalization layers were kept frozen during fine-tuning in Experiments 2 and 3 to support more stable training.
 
 ### 4. Model Architecture
 
@@ -149,7 +149,7 @@ Batch normalization layers were kept frozen during fine-tuning in Experiment 2 t
 
 ### 5. Training Strategy
 
-Both experiments followed a two-stage training strategy:
+All three experiments followed a two-stage training strategy:
 
 **Stage 1 – Feature Extraction**
 
@@ -424,6 +424,14 @@ brain-tumor-mri-classification/
 * Scikit-learn
 * Google Colab
 * KaggleHub
+
+## Dataset Attribution
+
+* **Dataset:** Brain Tumor MRI Dataset, shared on Kaggle by Masoud Nickparvar.
+* **Source:** [https://www.kaggle.com/datasets/masoudnickparvar/brain-tumor-mri-dataset](https://www.kaggle.com/datasets/masoudnickparvar/brain-tumor-mri-dataset)
+* **Origin:** According to the dataset description, it combines images from three earlier public datasets (figshare, SARTAJ and Br35H).
+* **License:** Creative Commons Attribution 4.0 International (CC BY 4.0), as specified on the original Kaggle dataset page.
+* The images are not included in this repository. They were downloaded with KaggleHub when the notebooks were run.
 
 ## License
 
