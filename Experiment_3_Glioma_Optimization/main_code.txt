@@ -1,0 +1,678 @@
+# EXPERIMENT 3
+# Glioma-Focused Brain Tumor Classification
+# EfficientNetB3 + Focal Loss + Fine-Tuning
+
+# 1. IMPORT LIBRARIES
+import os
+import numpy as np
+import matplotlib.pyplot as plt
+import tensorflow as tf
+import kagglehub
+import json
+
+from tensorflow.keras import layers, models
+from tensorflow.keras.applications import EfficientNetB3
+
+from tensorflow.keras.callbacks import (
+    EarlyStopping,
+    ReduceLROnPlateau,
+    ModelCheckpoint
+)
+
+from sklearn.metrics import (
+    classification_report,
+    confusion_matrix,
+    roc_auc_score,
+    accuracy_score,
+    precision_score,
+    recall_score,
+    f1_score
+)
+
+# 2. SETTINGS
+
+SEED = 42
+
+IMG_SIZE = (300, 300)
+BATCH_SIZE = 16
+NUM_EPOCHS_STAGE1 = 30
+NUM_EPOCHS_STAGE2 = 25
+
+GAMMA = 2.0
+GLIOMA_ALPHA = 1.25
+
+OUTPUT_DIR = "experiment_3_results"
+os.makedirs(OUTPUT_DIR, exist_ok=True)
+
+tf.random.set_seed(SEED)
+np.random.seed(SEED)
+
+print("TensorFlow:", tf.__version__)
+print("GPU:", tf.config.list_physical_devices("GPU"))
+
+# 3. DOWNLOAD DATASET
+
+path = kagglehub.dataset_download(
+    "masoudnickparvar/brain-tumor-mri-dataset"
+)
+
+train_dir = os.path.join(path, "Training")
+test_dir = os.path.join(path, "Testing")
+
+print("\nDataset path:", path)
+
+# 4. TRAINING DATA DISTRIBUTION
+
+class_counts = {}
+
+for class_name in sorted(os.listdir(train_dir)):
+
+    class_path = os.path.join(train_dir, class_name)
+
+    if os.path.isdir(class_path):
+
+        count = len([
+            f for f in os.listdir(class_path)
+            if f.lower().endswith((".jpg", ".jpeg", ".png"))
+        ])
+
+        class_counts[class_name] = count
+
+print("\nTraining Class Distribution:")
+
+for name, count in class_counts.items():
+    print(f"{name}: {count}")
+
+plt.figure(figsize=(8, 5))
+plt.bar(class_counts.keys(), class_counts.values())
+plt.title("Training Class Distribution")
+plt.xlabel("Class")
+plt.ylabel("Number of Images")
+plt.xticks(rotation=30)
+plt.tight_layout()
+plt.savefig(
+    os.path.join(OUTPUT_DIR, "class_distribution.png"),
+    dpi=300
+)
+plt.show()
+
+# 5. LOAD DATASET
+
+train_ds = tf.keras.utils.image_dataset_from_directory(
+    train_dir,
+    validation_split=0.15,
+    subset="training",
+    seed=SEED,
+    image_size=IMG_SIZE,
+    batch_size=BATCH_SIZE,
+    label_mode="categorical"
+)
+
+val_ds = tf.keras.utils.image_dataset_from_directory(
+    train_dir,
+    validation_split=0.15,
+    subset="validation",
+    seed=SEED,
+    image_size=IMG_SIZE,
+    batch_size=BATCH_SIZE,
+    label_mode="categorical"
+)
+
+test_ds = tf.keras.utils.image_dataset_from_directory(
+    test_dir,
+    image_size=IMG_SIZE,
+    batch_size=BATCH_SIZE,
+    shuffle=False,
+    label_mode="categorical"
+)
+
+class_names = train_ds.class_names
+NUM_CLASSES = len(class_names)
+
+print("\nClass names:", class_names)
+
+assert "glioma" in class_names, "Glioma class not found!"
+
+GLIOMA_INDEX = class_names.index("glioma")
+
+AUTOTUNE = tf.data.AUTOTUNE
+
+train_ds = train_ds.shuffle(
+    1000,
+    seed=SEED
+).prefetch(AUTOTUNE)
+
+val_ds = val_ds.prefetch(AUTOTUNE)
+test_ds = test_ds.prefetch(AUTOTUNE)
+
+# 6. DATA AUGMENTATION
+
+data_augmentation = tf.keras.Sequential([
+
+    layers.RandomFlip("horizontal"),
+
+    layers.RandomRotation(0.04),
+
+    layers.RandomZoom(0.08),
+
+    layers.RandomContrast(0.08)
+
+], name="data_augmentation")
+
+# 7. CUSTOM FOCAL LOSS
+
+class CategoricalFocalLoss(tf.keras.losses.Loss):
+
+    def __init__(
+        self,
+        alpha,
+        gamma=2.0,
+        name="categorical_focal_loss"
+    ):
+
+        super().__init__(name=name)
+
+        self.alpha = tf.constant(
+            alpha,
+            dtype=tf.float32
+        )
+
+        self.gamma = gamma
+
+    def call(self, y_true, y_pred):
+
+        y_pred = tf.clip_by_value(
+            y_pred,
+            tf.keras.backend.epsilon(),
+            1.0 - tf.keras.backend.epsilon()
+        )
+
+        cross_entropy = -y_true * tf.math.log(y_pred)
+
+        focal_factor = tf.pow(
+            1.0 - y_pred,
+            self.gamma
+        )
+
+        alpha_factor = self.alpha
+
+        loss = (
+            alpha_factor *
+            focal_factor *
+            cross_entropy
+        )
+
+        return tf.reduce_sum(loss, axis=-1)
+
+
+alpha = np.ones(NUM_CLASSES, dtype=np.float32)
+
+alpha[GLIOMA_INDEX] = GLIOMA_ALPHA
+
+print("\nFocal Loss Alpha:", alpha)
+
+focal_loss = CategoricalFocalLoss(
+    alpha=alpha,
+    gamma=GAMMA
+)
+
+# 8. BUILD EFFICIENTNETB3
+
+base_model = EfficientNetB3(
+    include_top=False,
+    weights="imagenet",
+    input_shape=(300, 300, 3)
+)
+
+base_model.trainable = False
+
+inputs = layers.Input(
+    shape=(300, 300, 3)
+)
+
+x = data_augmentation(inputs)
+
+x = base_model(
+    x,
+    training=False
+)
+
+x = layers.GlobalAveragePooling2D()(x)
+
+x = layers.BatchNormalization()(x)
+
+x = layers.Dropout(0.35)(x)
+
+x = layers.Dense(
+    256,
+    activation="relu"
+)(x)
+
+x = layers.BatchNormalization()(x)
+
+x = layers.Dropout(0.30)(x)
+
+outputs = layers.Dense(
+    NUM_CLASSES,
+    activation="softmax"
+)(x)
+
+model = models.Model(
+    inputs,
+    outputs
+)
+
+model.summary()
+
+# 9. COMPILE MODEL
+
+model.compile(
+
+    optimizer=tf.keras.optimizers.Adam(
+        learning_rate=3e-4
+    ),
+
+    loss=focal_loss,
+
+    metrics=["accuracy"]
+
+)
+
+# 10. CALLBACKS
+
+def create_callbacks(checkpoint_path):
+
+    return [
+
+        EarlyStopping(
+            monitor="val_loss",
+            patience=8,
+            restore_best_weights=True,
+            verbose=1
+        ),
+
+        ReduceLROnPlateau(
+            monitor="val_loss",
+            factor=0.3,
+            patience=3,
+            min_lr=1e-7,
+            verbose=1
+        ),
+
+        ModelCheckpoint(
+            checkpoint_path,
+            monitor="val_loss",
+            save_best_only=True,
+            verbose=1
+        )
+
+    ]
+
+# 11. INITIAL TRAINING
+
+print("\n========== STAGE 1: INITIAL TRAINING ==========")
+
+history1 = model.fit(
+
+    train_ds,
+
+    validation_data=val_ds,
+
+    epochs=NUM_EPOCHS_STAGE1,
+
+    callbacks=create_callbacks(
+        os.path.join(
+            OUTPUT_DIR,
+            "stage1_best.keras"
+        )
+    )
+
+)
+
+# 12. FINE-TUNING
+
+print("\n========== STAGE 2: FINE-TUNING ==========")
+
+base_model.trainable = True
+
+for layer in base_model.layers[:-60]:
+    layer.trainable = False
+
+for layer in base_model.layers[-60:]:
+
+    if isinstance(layer, layers.BatchNormalization):
+        layer.trainable = False
+
+model.compile(
+
+    optimizer=tf.keras.optimizers.Adam(
+        learning_rate=1e-5
+    ),
+
+    loss=focal_loss,
+
+    metrics=["accuracy"]
+
+)
+
+history2 = model.fit(
+
+    train_ds,
+
+    validation_data=val_ds,
+
+    epochs=NUM_EPOCHS_STAGE2,
+
+    callbacks=create_callbacks(
+        os.path.join(
+            OUTPUT_DIR,
+            "stage2_best.keras"
+        )
+    )
+
+)
+
+
+# Continue from the best weights already restored in memory
+
+model.compile(
+    optimizer=tf.keras.optimizers.Adam(learning_rate=1e-5),
+    loss=focal_loss,
+    metrics=["accuracy"]
+)
+
+print("Model is ready. Training will NOT restart.")
+
+
+# EXPERIMENT 3 - CORRECTED EVALUATION
+# No retraining
+
+import numpy as np
+from sklearn.metrics import (
+    accuracy_score,
+    precision_score,
+    recall_score,
+    f1_score,
+    roc_auc_score,
+    classification_report,
+    confusion_matrix
+)
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+# Predict and collect labels together
+
+def predict_with_aligned_labels(dataset):
+
+    all_probabilities = []
+    all_labels = []
+
+    for images, labels in dataset:
+
+        # Prediction and labels are obtained from the SAME batch
+        probabilities = model(images, training=False).numpy()
+
+        labels = labels.numpy()
+
+        if labels.ndim > 1:
+            labels = np.argmax(labels, axis=1)
+
+        all_probabilities.append(probabilities)
+        all_labels.append(labels)
+
+    return (
+        np.concatenate(all_probabilities, axis=0),
+        np.concatenate(all_labels, axis=0)
+    )
+
+
+print("Evaluating validation dataset...")
+
+val_probs_correct, y_val_correct = predict_with_aligned_labels(val_ds)
+
+print("Evaluating test dataset...")
+
+test_probs_correct, y_test_correct = predict_with_aligned_labels(test_ds)
+
+
+# Baseline test evaluation
+
+y_test_pred_correct = np.argmax(test_probs_correct, axis=1)
+
+accuracy = accuracy_score(y_test_correct, y_test_pred_correct)
+
+macro_precision = precision_score(
+    y_test_correct, y_test_pred_correct,
+    average="macro", zero_division=0
+)
+
+macro_recall = recall_score(
+    y_test_correct, y_test_pred_correct,
+    average="macro", zero_division=0
+)
+
+macro_f1 = f1_score(
+    y_test_correct, y_test_pred_correct,
+    average="macro", zero_division=0
+)
+
+macro_auc = roc_auc_score(
+    np.eye(len(class_names))[y_test_correct],
+    test_probs_correct,
+    multi_class="ovr",
+    average="macro"
+)
+
+glioma_index = class_names.index("glioma")
+
+glioma_precision = precision_score(
+    y_test_correct,
+    y_test_pred_correct,
+    labels=[glioma_index],
+    average="macro",
+    zero_division=0
+)
+
+glioma_recall = recall_score(
+    y_test_correct,
+    y_test_pred_correct,
+    labels=[glioma_index],
+    average="macro",
+    zero_division=0
+)
+
+print("\n========== CORRECTED TEST RESULTS ==========")
+
+print(f"Accuracy:         {accuracy:.4f}")
+print(f"Macro Precision:  {macro_precision:.4f}")
+print(f"Macro Recall:     {macro_recall:.4f}")
+print(f"Macro F1:         {macro_f1:.4f}")
+print(f"Macro ROC-AUC:    {macro_auc:.4f}")
+
+print("\nGlioma Precision:", round(glioma_precision, 4))
+print("Glioma Recall:", round(glioma_recall, 4))
+
+print("\nClassification Report:\n")
+
+print(classification_report(
+    y_test_correct,
+    y_test_pred_correct,
+    target_names=class_names,
+    digits=4,
+    zero_division=0
+))
+
+# Corrected confusion matrix
+
+cm_correct = confusion_matrix(
+    y_test_correct,
+    y_test_pred_correct
+)
+
+plt.figure(figsize=(8, 6))
+
+sns.heatmap(
+    cm_correct,
+    annot=True,
+    fmt="d",
+    cmap="Blues",
+    xticklabels=class_names,
+    yticklabels=class_names
+)
+
+plt.xlabel("Predicted")
+plt.ylabel("Actual")
+plt.title("Experiment 3 - Corrected Confusion Matrix")
+
+plt.tight_layout()
+plt.show()
+
+print("\nCorrected evaluation completed.")
+
+
+# EXPERIMENT 3 - GLIOMA PERFORMANCE TRADE-OFF ANALYSIS
+# Validation set ONLY
+
+import numpy as np
+import pandas as pd
+
+from sklearn.metrics import (
+    accuracy_score,
+    precision_score,
+    recall_score,
+    f1_score
+)
+
+glioma_index = class_names.index("glioma")
+
+results = []
+
+multipliers = np.arange(1.0, 3.01, 0.05)
+
+for multiplier in multipliers:
+
+    probs = val_probs_correct.copy()
+
+    probs[:, glioma_index] *= multiplier
+
+    probs = probs / probs.sum(axis=1, keepdims=True)
+
+    predictions = np.argmax(probs, axis=1)
+
+    results.append({
+        "Multiplier": round(float(multiplier), 2),
+
+        "Accuracy": accuracy_score(
+            y_val_correct, predictions
+        ),
+
+        "Glioma_Precision": precision_score(
+            y_val_correct,
+            predictions,
+            labels=[glioma_index],
+            average="macro",
+            zero_division=0
+        ),
+
+        "Glioma_Recall": recall_score(
+            y_val_correct,
+            predictions,
+            labels=[glioma_index],
+            average="macro",
+            zero_division=0
+        ),
+
+        "Macro_F1": f1_score(
+            y_val_correct,
+            predictions,
+            average="macro",
+            zero_division=0
+        )
+    })
+
+df_tradeoff = pd.DataFrame(results)
+
+print("\nTOP 10 MULTIPLIERS BY GLIOMA RECALL")
+print(
+    df_tradeoff.sort_values(
+        "Glioma_Recall",
+        ascending=False
+    ).head(10).to_string(index=False)
+)
+
+print("\nBEST OPTIONS WITH ACCURACY >= 90%")
+
+print(
+    df_tradeoff[
+        df_tradeoff["Accuracy"] >= 0.90
+    ].sort_values(
+        "Glioma_Recall",
+        ascending=False
+    ).head(10).to_string(index=False)
+)
+
+print("\nBEST OPTIONS WITH ACCURACY >= 90% "
+      "AND GLIOMA PRECISION >= 85%")
+
+print(
+    df_tradeoff[
+        (df_tradeoff["Accuracy"] >= 0.90) &
+        (df_tradeoff["Glioma_Precision"] >= 0.85)
+    ].sort_values(
+        "Glioma_Recall",
+        ascending=False
+    ).head(10).to_string(index=False)
+)
+
+
+# FINAL VALIDATION ANALYSIS - MULTIPLIER 1.55
+
+from sklearn.metrics import classification_report, confusion_matrix
+import matplotlib.pyplot as plt
+import seaborn as sns
+import numpy as np
+
+selected_multiplier = 1.55
+glioma_index = class_names.index("glioma")
+
+# Adjust glioma probabilities
+adjusted_probs = val_probs_correct.copy()
+adjusted_probs[:, glioma_index] *= selected_multiplier
+adjusted_probs = adjusted_probs / adjusted_probs.sum(axis=1, keepdims=True)
+
+# Predictions
+val_predictions_adjusted = np.argmax(adjusted_probs, axis=1)
+
+# Classification report
+print("VALIDATION CLASSIFICATION REPORT")
+print(classification_report(
+    y_val_correct,
+    val_predictions_adjusted,
+    target_names=class_names,
+    digits=4
+))
+
+# Confusion matrix
+cm = confusion_matrix(
+    y_val_correct,
+    val_predictions_adjusted
+)
+
+print("\nVALIDATION CONFUSION MATRIX")
+print(cm)
+
+plt.figure(figsize=(8, 6))
+sns.heatmap(
+    cm,
+    annot=True,
+    fmt="d",
+    cmap="Blues",
+    xticklabels=class_names,
+    yticklabels=class_names
+)
+plt.xlabel("Predicted Label")
+plt.ylabel("True Label")
+plt.title("Experiment 3 - Validation Confusion Matrix (Multiplier 1.55)")
+plt.tight_layout()
+plt.savefig("experiment3_validation_confusion_matrix.png", dpi=300)
+plt.show()

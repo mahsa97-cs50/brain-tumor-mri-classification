@@ -1,0 +1,105 @@
+EVALUATION RESULTS - EXPERIMENT 3: Glioma-Focused Optimization (EfficientNetB3 + Focal Loss)
+==========================================================================================
+Dataset      : Brain Tumor MRI Dataset (Masoud Nickparvar, Kaggle)
+Training set : 1,400 images per class (glioma, meningioma, notumor, pituitary) - balanced
+Split        : 4,760 train / 840 validation / 1,600 test (400 per class)
+Input size   : 300 x 300 | Batch size: 16
+Loss         : Categorical Focal Loss (gamma = 2.0, alpha = 1.25 for glioma, 1.0 for other classes)
+Stage 1      : frozen backbone, Adam lr=3e-4; early stopping at epoch 23, best epoch 15
+               (val_loss 0.0707, val_accuracy 0.9381)
+Stage 2      : last 60 layers unfrozen (BatchNorm frozen), Adam lr=1e-5; early stopping at epoch 19,
+               best epoch 11 (val_loss 0.0456, val_accuracy 0.9619) - weights restored from this epoch
+
+NOTE: Focal-loss values are not comparable with the cross-entropy loss values of Experiments 1 and 2.
+
+
+PART A - TEST SET, MODEL OUTPUT WITHOUT PROBABILITY ADJUSTMENT
+--------------------------------------------------------------
+Accuracy          : 0.9281 (92.81%)
+Macro Precision   : 0.9309
+Macro Recall      : 0.9281
+Macro F1-score    : 0.9264
+Macro ROC-AUC     : 0.9827
+Glioma Precision  : 0.9691
+Glioma Recall     : 0.7850
+
+Classification Report:
+              precision    recall  f1-score   support
+
+      glioma     0.9691    0.7850    0.8674       400
+  meningioma     0.8631    0.9300    0.8953       400
+     notumor     0.9390    1.0000    0.9685       400
+   pituitary     0.9523    0.9975    0.9744       400
+
+    accuracy                         0.9281      1600
+   macro avg     0.9309    0.9281    0.9264      1600
+weighted avg     0.9309    0.9281    0.9264      1600
+
+Confusion Matrix (rows = actual, columns = predicted)
+              glioma  meningioma  notumor  pituitary
+glioma           314          58       23          5
+meningioma        10         372        3         15
+notumor            0           0      400          0
+pituitary          0           1        0        399
+
+Compared with Experiment 2, glioma recall did not improve with the current focal-loss setting
+(0.7850 vs. 0.7950); overall accuracy and macro F1 were slightly higher (0.9281 vs. 0.9244 and
+0.9264 vs. 0.9227). The configurations of Experiments 2 and 3 were not identical, so these
+differences cannot be attributed to focal loss alone.
+
+
+PART B - VALIDATION SET, GLIOMA PROBABILITY MULTIPLIER ANALYSIS
+---------------------------------------------------------------
+Procedure: the predicted glioma probability was multiplied by a factor, the probabilities were
+renormalised, and the class with the highest probability was chosen. Multipliers from 1.0 to 3.0
+(step 0.05) were evaluated on the VALIDATION set only. A multiplier of 1.55 was selected
+(validation accuracy >= 90% and glioma precision >= 85%; 1.55 and 1.60 gave identical values).
+
+Selected multiplier: 1.55   (validation set, 840 images)
+
+VALIDATION CLASSIFICATION REPORT
+              precision    recall  f1-score   support
+
+      glioma     0.8853    1.0000    0.9392       193
+  meningioma     0.9670    0.8544    0.9072       206
+     notumor     0.9955    0.9693    0.9822       228
+   pituitary     0.9587    0.9812    0.9698       213
+
+    accuracy                         0.9512       840
+   macro avg     0.9516    0.9512    0.9496       840
+weighted avg     0.9539    0.9512    0.9508       840
+
+VALIDATION CONFUSION MATRIX (rows = actual, columns = predicted)
+              glioma  meningioma  notumor  pituitary
+glioma           193           0        0          0
+meningioma        20         176        1          9
+notumor            4           3      221          0
+pituitary          1           3        0        209
+
+Trade-off: all 193 validation glioma images were detected, but the number of other-class images
+predicted as glioma increased (glioma precision 0.8853).
+
+Selected validation results for several multipliers (glioma recall = 1.0 for all of them):
+ Multiplier  Accuracy  Glioma_Precision  Macro_F1
+       1.55    0.9512            0.8853    0.9496
+       1.60    0.9512            0.8853    0.9496
+       1.65    0.9488            0.8773    0.9471
+       1.75    0.9488            0.8773    0.9471
+       1.85    0.9476            0.8733    0.9458
+       2.05    0.9417            0.8540    0.9394
+
+
+IMPORTANT NOTES
+---------------
+* The 100% glioma recall (Part B) is a VALIDATION-set result. It is not evidence of performance on
+  independent data, and the 1.55 multiplier was not evaluated on the test set.
+* The test set was also used for evaluating Experiments 1 and 2; it is therefore not a completely
+  untouched test set across the whole project.
+* The validation images come from the Training folder and may share patients with the training
+  images (patient-level split not verified).
+* The first validation analysis in the notebook collected predictions and labels in separate passes
+  over a shuffled validation set and produced misaligned labels. It was replaced by the aligned
+  evaluation used here. The test set is not shuffled, so test results were unaffected.
+* The training curves (accuracy/loss) were regenerated from the per-epoch values printed in the
+  training log (4 decimal places).
+* This is a research experiment; the model has not been validated for clinical diagnosis.
